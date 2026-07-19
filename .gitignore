@@ -1,0 +1,4 @@
+/target
+.verdict/
+*.swp
+.DS_Store
