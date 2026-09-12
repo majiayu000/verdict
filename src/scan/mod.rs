@@ -31,8 +31,13 @@ fn resolve_skill_md(path: &Path) -> Result<PathBuf> {
 }
 
 /// Collect the text blobs to analyze: SKILL.md body plus scripts in the skill dir.
-fn collect_sources(skill_md: &Path) -> Result<Vec<(String, String)>> {
+///
+/// Symlinked script files are rejected fail-closed: detected via `DirEntry::file_type()`
+/// (does not follow links) before any `read_to_string`, so host file contents never enter
+/// findings. Returns `(sources, rejection_findings)`.
+fn collect_sources(skill_md: &Path) -> Result<(Vec<(String, String)>, Vec<String>)> {
     let mut sources = Vec::new();
+    let mut rejections = Vec::new();
     let content = fs::read_to_string(skill_md)
         .with_context(|| format!("reading {}", skill_md.display()))?;
     sources.push(("SKILL.md".to_string(), content));
@@ -42,24 +47,43 @@ fn collect_sources(skill_md: &Path) -> Result<Vec<(String, String)>> {
             for entry in fs::read_dir(dir)? {
                 let entry = entry?;
                 let p = entry.path();
-                if !p.is_file() {
-                    continue;
-                }
                 let is_script = p
                     .extension()
                     .and_then(|e| e.to_str())
                     .map(|e| SCRIPT_EXTENSIONS.contains(&e))
                     .unwrap_or(false);
-                if is_script {
-                    if let Ok(text) = fs::read_to_string(&p) {
-                        let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                        sources.push((name, text));
-                    }
+                if !is_script {
+                    continue;
+                }
+
+                let name = p
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+
+                // Check symlink/metadata before Path::is_file()/read — those follow links.
+                let file_type = entry.file_type().with_context(|| {
+                    format!("inspecting file type of {}", p.display())
+                })?;
+                if file_type.is_symlink() {
+                    rejections.push(format!(
+                        "rejected symlink script {}: scan will not follow link targets",
+                        name
+                    ));
+                    continue;
+                }
+                if !file_type.is_file() {
+                    continue;
+                }
+
+                if let Ok(text) = fs::read_to_string(&p) {
+                    sources.push((name, text));
                 }
             }
         }
     }
-    Ok(sources)
+    Ok((sources, rejections))
 }
 
 fn sha256_hex(text: &str) -> String {
@@ -95,7 +119,7 @@ fn decide(declared: &crate::contract::Capability, actual: &crate::contract::Capa
 /// Scan a skill at `path` and return its Capability Contract.
 pub fn scan_skill(path: &Path) -> Result<CapabilityContract> {
     let skill_md = resolve_skill_md(path)?;
-    let sources = collect_sources(&skill_md)?;
+    let (sources, rejections) = collect_sources(&skill_md)?;
 
     let skill_content = &sources
         .iter()
@@ -111,7 +135,12 @@ pub fn scan_skill(path: &Path) -> Result<CapabilityContract> {
     }
     let actual = capability_from_signals(&signals);
 
-    let (verdict, findings) = decide(&declared, &actual, &signals);
+    let (mut verdict, mut findings) = decide(&declared, &actual, &signals);
+    if !rejections.is_empty() {
+        findings.extend(rejections);
+        // Symlinked scripts are a host-escape vector; treat as suspicious.
+        verdict = Verdict::Suspicious;
+    }
 
     let skill_id = skill_md
         .parent()
