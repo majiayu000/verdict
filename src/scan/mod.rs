@@ -62,9 +62,21 @@ fn collect_sources(skill_md: &Path) -> Result<Vec<(String, String)>> {
     Ok(sources)
 }
 
-fn sha256_hex(text: &str) -> String {
+/// Deterministic hash over the full scanned skill bundle (SKILL.md + companion
+/// scripts). Entries are sorted by relative path; each contributes path +
+/// content bytes so mutating any scanned file moves the pin baseline.
+fn bundle_content_hash(sources: &[(String, String)]) -> String {
+    let mut entries: Vec<&(String, String)> = sources.iter().collect();
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+
     let mut hasher = Sha256::new();
-    hasher.update(text.as_bytes());
+    for (path, content) in entries {
+        // Length-prefixed fields avoid path/content boundary ambiguity.
+        hasher.update((path.len() as u64).to_le_bytes());
+        hasher.update(path.as_bytes());
+        hasher.update((content.len() as u64).to_le_bytes());
+        hasher.update(content.as_bytes());
+    }
     format!("sha256:{:x}", hasher.finalize())
 }
 
@@ -121,7 +133,7 @@ pub fn scan_skill(path: &Path) -> Result<CapabilityContract> {
 
     Ok(CapabilityContract {
         skill_id,
-        content_hash: sha256_hex(skill_content),
+        content_hash: bundle_content_hash(&sources),
         declared,
         actual,
         verdict,

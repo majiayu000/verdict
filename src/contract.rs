@@ -38,7 +38,8 @@ pub enum Verdict {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CapabilityContract {
     pub skill_id: String,
-    /// sha256 of SKILL.md — hash-pinned to detect post-install payload changes.
+    /// sha256 of the full scanned skill bundle (SKILL.md + companion scripts) —
+    /// hash-pinned to detect post-install payload changes / drift.
     pub content_hash: String,
     pub declared: Capability,
     pub actual: Capability,
