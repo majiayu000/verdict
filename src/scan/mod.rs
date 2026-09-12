@@ -14,6 +14,10 @@ use crate::contract::{CapabilityContract, Verdict};
 use actual::{capability_from_signals, scan_text, Signal};
 
 const SCRIPT_EXTENSIONS: &[&str] = &["sh", "bash", "py", "js", "ts", "mjs", "cjs"];
+/// Bound recursive walks so nested `scripts/` / `bin/` are covered without
+/// unbounded traversal of huge trees or symlink escapes.
+const MAX_WALK_DEPTH: usize = 8;
+const MAX_SCRIPT_SOURCES: usize = 200;
 
 /// Locate the SKILL.md given a path that may be a skill dir or the file itself.
 fn resolve_skill_md(path: &Path) -> Result<PathBuf> {
@@ -30,7 +34,76 @@ fn resolve_skill_md(path: &Path) -> Result<PathBuf> {
     Err(anyhow!("path does not exist: {}", path.display()))
 }
 
-/// Collect the text blobs to analyze: SKILL.md body plus scripts in the skill dir.
+fn is_script_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| SCRIPT_EXTENSIONS.contains(&e))
+        .unwrap_or(false)
+}
+
+fn script_source_count(sources: &[(String, String)]) -> usize {
+    sources.iter().filter(|(name, _)| name != "SKILL.md").count()
+}
+
+/// Recursively collect script files under `dir`, staying inside `root_canon`.
+fn walk_scripts(
+    dir: &Path,
+    skill_root: &Path,
+    root_canon: &Path,
+    depth: usize,
+    sources: &mut Vec<(String, String)>,
+) -> Result<()> {
+    if depth > MAX_WALK_DEPTH || script_source_count(sources) >= MAX_SCRIPT_SOURCES {
+        return Ok(());
+    }
+
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(_) => return Ok(()),
+    };
+
+    for entry in entries {
+        let entry = entry?;
+        let path = entry.path();
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+
+        // Skip hidden files/dirs (e.g. .git) and SKILL.md (already collected).
+        if name_str.starts_with('.') || name_str == "SKILL.md" {
+            continue;
+        }
+
+        let Ok(canon) = fs::canonicalize(&path) else {
+            continue;
+        };
+        if !canon.starts_with(root_canon) {
+            continue;
+        }
+
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
+            walk_scripts(&path, skill_root, root_canon, depth + 1, sources)?;
+            continue;
+        }
+        if !file_type.is_file() || !is_script_path(&path) {
+            continue;
+        }
+        if script_source_count(sources) >= MAX_SCRIPT_SOURCES {
+            break;
+        }
+        if let Ok(text) = fs::read_to_string(&path) {
+            let relative = path
+                .strip_prefix(skill_root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            sources.push((relative, text));
+        }
+    }
+    Ok(())
+}
+
+/// Collect the text blobs to analyze: SKILL.md body plus scripts under the skill dir.
 fn collect_sources(skill_md: &Path) -> Result<Vec<(String, String)>> {
     let mut sources = Vec::new();
     let content = fs::read_to_string(skill_md)
@@ -39,24 +112,8 @@ fn collect_sources(skill_md: &Path) -> Result<Vec<(String, String)>> {
 
     if let Some(dir) = skill_md.parent() {
         if dir.is_dir() {
-            for entry in fs::read_dir(dir)? {
-                let entry = entry?;
-                let p = entry.path();
-                if !p.is_file() {
-                    continue;
-                }
-                let is_script = p
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .map(|e| SCRIPT_EXTENSIONS.contains(&e))
-                    .unwrap_or(false);
-                if is_script {
-                    if let Ok(text) = fs::read_to_string(&p) {
-                        let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                        sources.push((name, text));
-                    }
-                }
-            }
+            let root_canon = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+            walk_scripts(dir, dir, &root_canon, 0, &mut sources)?;
         }
     }
     Ok(sources)

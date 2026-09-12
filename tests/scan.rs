@@ -37,3 +37,20 @@ fn secret_access_is_suspicious_even_when_bash_declared() {
     // setup.sh should also have been scanned and flagged network egress.
     assert!(c.actual.network, "script-file network signal not detected");
 }
+
+#[test]
+fn nested_script_undeclared_network_is_overreach() {
+    let c = scan_skill(&fixture("nested-evasion-skill")).unwrap();
+    assert!(
+        c.actual.network,
+        "nested scripts/evil.sh network signal not detected; findings: {:?}",
+        c.findings
+    );
+    assert_eq!(c.verdict, Verdict::Overreach, "findings: {:?}", c.findings);
+    assert!(!c.declared.declares_network_tool());
+    assert!(
+        c.findings.iter().any(|f| f.contains("scripts/evil.sh")),
+        "finding should name the nested relative path; findings: {:?}",
+        c.findings
+    );
+}
