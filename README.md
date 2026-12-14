@@ -1,5 +1,7 @@
 # verdict
 
+> **Stack note:** Experimental capability-pinning prototype in maintenance mode. For general agent guardrails, start with [vibeguard](https://github.com/majiayu000/vibeguard); for skill discovery, start with [claude-skill-registry](https://github.com/majiayu000/claude-skill-registry).
+
 [![CI](https://github.com/majiayu000/verdict/actions/workflows/ci.yml/badge.svg)](https://github.com/majiayu000/verdict/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
