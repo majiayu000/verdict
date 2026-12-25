@@ -97,10 +97,10 @@ pub fn scan_skill(path: &Path) -> Result<CapabilityContract> {
     let skill_md = resolve_skill_md(path)?;
     let sources = collect_sources(&skill_md)?;
 
-    let skill_content = &sources
+    let skill_content = sources
         .iter()
         .find(|(name, _)| name == "SKILL.md")
-        .map(|(_, c)| c.clone())
+        .map(|(_, c)| c.as_str())
         .ok_or_else(|| anyhow!("SKILL.md missing from sources"))?;
 
     let declared = frontmatter::declared_capability(skill_content)?;
