@@ -30,12 +30,12 @@ fn resolve_skill_md(path: &Path) -> Result<PathBuf> {
     Err(anyhow!("path does not exist: {}", path.display()))
 }
 
-/// Collect the text blobs to analyze: SKILL.md body plus scripts in the skill dir.
-fn collect_sources(skill_md: &Path) -> Result<Vec<(String, String)>> {
-    let mut sources = Vec::new();
+/// Read the manifest and collect companion paths in directory iteration order.
+/// Companion text is loaded one file at a time during the scan.
+fn collect_sources(skill_md: &Path) -> Result<(String, Vec<PathBuf>)> {
+    let mut scripts = Vec::new();
     let content = fs::read_to_string(skill_md)
         .with_context(|| format!("reading {}", skill_md.display()))?;
-    sources.push(("SKILL.md".to_string(), content));
 
     if let Some(dir) = skill_md.parent() {
         if dir.is_dir() {
@@ -51,15 +51,12 @@ fn collect_sources(skill_md: &Path) -> Result<Vec<(String, String)>> {
                     .map(|e| SCRIPT_EXTENSIONS.contains(&e))
                     .unwrap_or(false);
                 if is_script {
-                    if let Ok(text) = fs::read_to_string(&p) {
-                        let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                        sources.push((name, text));
-                    }
+                    scripts.push(p);
                 }
             }
         }
     }
-    Ok(sources)
+    Ok((content, scripts))
 }
 
 fn sha256_hex(text: &str) -> String {
@@ -95,19 +92,17 @@ fn decide(declared: &crate::contract::Capability, actual: &crate::contract::Capa
 /// Scan a skill at `path` and return its Capability Contract.
 pub fn scan_skill(path: &Path) -> Result<CapabilityContract> {
     let skill_md = resolve_skill_md(path)?;
-    let sources = collect_sources(&skill_md)?;
+    let (skill_content, scripts) = collect_sources(&skill_md)?;
 
-    let skill_content = sources
-        .iter()
-        .find(|(name, _)| name == "SKILL.md")
-        .map(|(_, c)| c.as_str())
-        .ok_or_else(|| anyhow!("SKILL.md missing from sources"))?;
-
-    let declared = frontmatter::declared_capability(skill_content)?;
+    let declared = frontmatter::declared_capability(&skill_content)?;
 
     let mut signals: Vec<Signal> = Vec::new();
-    for (name, text) in &sources {
-        scan_text(text, name, &mut signals);
+    scan_text(&skill_content, "SKILL.md", &mut signals);
+    for p in scripts {
+        if let Ok(text) = fs::read_to_string(&p) {
+            let name = p.file_name().unwrap_or_default().to_string_lossy();
+            scan_text(&text, &name, &mut signals);
+        }
     }
     let actual = capability_from_signals(&signals);
 
@@ -121,7 +116,7 @@ pub fn scan_skill(path: &Path) -> Result<CapabilityContract> {
 
     Ok(CapabilityContract {
         skill_id,
-        content_hash: sha256_hex(skill_content),
+        content_hash: sha256_hex(&skill_content),
         declared,
         actual,
         verdict,
