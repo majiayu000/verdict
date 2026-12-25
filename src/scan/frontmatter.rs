@@ -17,23 +17,34 @@ struct RawFrontmatter {
     allowed_tools: Vec<String>,
 }
 
-/// Extract the YAML frontmatter block (between the leading `---` fences).
+fn is_fence(line: &str) -> bool {
+    line.trim_end_matches(['\r', '\n', ' ', '\t']) == "---"
+}
+
+/// Extract the YAML frontmatter block (between standalone `---` lines).
 fn extract_frontmatter(content: &str) -> Result<&str> {
     let trimmed = content.trim_start();
-    let rest = trimmed
-        .strip_prefix("---")
+    let mut lines = trimmed.split_inclusive('\n');
+    let opening = lines
+        .next()
+        .filter(|line| is_fence(line))
         .ok_or_else(|| anyhow!("no frontmatter: SKILL.md must start with '---'"))?;
-    let end = rest
-        .find("\n---")
-        .ok_or_else(|| anyhow!("unterminated frontmatter: missing closing '---'"))?;
-    Ok(&rest[..end])
+
+    let mut end = opening.len();
+    for line in lines {
+        if is_fence(line) {
+            return Ok(&trimmed[opening.len()..end]);
+        }
+        end += line.len();
+    }
+    Err(anyhow!("unterminated frontmatter: missing closing '---'"))
 }
 
 /// Parse SKILL.md content into the declared capability profile.
 pub fn declared_capability(content: &str) -> Result<Capability> {
     let yaml = extract_frontmatter(content)?;
-    let raw: RawFrontmatter = serde_yaml::from_str(yaml)
-        .map_err(|e| anyhow!("invalid frontmatter YAML: {e}"))?;
+    let raw: RawFrontmatter =
+        serde_yaml::from_str(yaml).map_err(|e| anyhow!("invalid frontmatter YAML: {e}"))?;
     Ok(Capability {
         allowed_tools: raw.allowed_tools,
         // Frontmatter has no standard field for network/subprocess/secret intent;
