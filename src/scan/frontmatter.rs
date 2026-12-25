@@ -30,10 +30,19 @@ fn extract_frontmatter(content: &str) -> Result<&str> {
         .filter(|line| is_fence(line))
         .ok_or_else(|| anyhow!("no frontmatter: SKILL.md must start with '---'"))?;
 
+    // Keep the original YAML slice for valid opening lines; tabs belonging to
+    // the fence itself are not YAML indentation.
+    let start = if opening.contains('\t') {
+        opening.trim_end_matches(['\r', '\n']).len()
+    } else {
+        3
+    };
     let mut end = opening.len();
     for line in lines {
         if is_fence(line) {
-            return Ok(&trimmed[opening.len()..end]);
+            // Exclude the LF before the closing fence, as before. Keeping or
+            // dropping that byte changes YAML's final block-scalar chomping.
+            return Ok(&trimmed[start..end - 1]);
         }
         end += line.len();
     }

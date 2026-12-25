@@ -63,3 +63,50 @@ fn incomplete_fence_is_not_a_frontmatter_delimiter() {
         assert!(scan_skill(&fixture.0).is_err());
     }
 }
+
+#[test]
+fn final_block_scalar_keeps_original_line_ending_semantics() {
+    for eol in ["\n", "\r\n"] {
+        for style in ["|", "|+", "|-", ">", ">+", ">-"] {
+            let input = [
+                "---",
+                "allowed-tools:",
+                &format!("  - {style}"),
+                "    Read",
+                "---",
+                "body",
+            ]
+            .join(eol);
+            let fixture = Fixture::new(&input);
+            let expected = if eol == "\r\n" && !style.ends_with('-') {
+                "Read\n"
+            } else {
+                "Read"
+            };
+            assert_eq!(
+                scan_skill(&fixture.0).unwrap().declared.allowed_tools,
+                [expected],
+                "delimiter for eol {eol:?}, style {style}"
+            );
+        }
+    }
+}
+
+#[test]
+fn empty_frontmatter_retains_empty_tool_list() {
+    for eol in ["\n", "\r\n"] {
+        for blank in [false, true] {
+            let content = if blank {
+                ["---", "", "---", "body"].join(eol)
+            } else {
+                ["---", "---", "body"].join(eol)
+            };
+            let fixture = Fixture::new(&content);
+            assert!(scan_skill(&fixture.0)
+                .unwrap()
+                .declared
+                .allowed_tools
+                .is_empty());
+        }
+    }
+}
