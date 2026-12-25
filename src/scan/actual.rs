@@ -24,8 +24,7 @@ const SECRET_MARKERS: &[&str] = &[
     "secret_key", "password", "token=", "keychain",
 ];
 
-fn detect(text: &str, source: &str, markers: &[&str], kind: &'static str, out: &mut Vec<Signal>) {
-    let lower = text.to_lowercase();
+fn detect(text: &str, lower: &str, source: &str, markers: &[&str], kind: &'static str, out: &mut Vec<Signal>) {
     for m in markers {
         if let Some(idx) = lower.find(m) {
             let start = idx.saturating_sub(20);
@@ -42,9 +41,10 @@ fn detect(text: &str, source: &str, markers: &[&str], kind: &'static str, out: &
 
 /// Analyze one text blob (a file's content) and append signals found.
 pub fn scan_text(text: &str, source: &str, signals: &mut Vec<Signal>) {
-    detect(text, source, NETWORK_MARKERS, "network", signals);
-    detect(text, source, SUBPROCESS_MARKERS, "subprocess", signals);
-    detect(text, source, SECRET_MARKERS, "secret_access", signals);
+    let lower = text.to_lowercase();
+    detect(text, &lower, source, NETWORK_MARKERS, "network", signals);
+    detect(text, &lower, source, SUBPROCESS_MARKERS, "subprocess", signals);
+    detect(text, &lower, source, SECRET_MARKERS, "secret_access", signals);
 }
 
 /// Fold detected signals into an actual `Capability`.
