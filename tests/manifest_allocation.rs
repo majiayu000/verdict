@@ -40,7 +40,7 @@ unsafe impl GlobalAlloc for MeasuringAllocator {
 }
 
 #[test]
-fn large_manifest_scan_does_not_clone_manifest_for_metadata() {
+fn large_manifest_scan_reuses_manifest_and_case_conversion() {
     static SERIAL: AtomicUsize = AtomicUsize::new(0);
     let dir = std::env::temp_dir().join(format!(
         "verdict-alloc-{}-{}",
@@ -66,7 +66,7 @@ fn large_manifest_scan_does_not_clone_manifest_for_metadata() {
         content.len()
     );
     assert!(
-        requested < content.len() * 9 / 2,
+        requested < content.len() * 5 / 2,
         "manifest-sized allocation budget exceeded: {requested}"
     );
 }
