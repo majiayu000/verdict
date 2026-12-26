@@ -3,6 +3,8 @@
 //! pattern-matching engine (that is NVIDIA/Cisco/Snyk's battlefield). We only
 //! detect the dimensions the Capability Contract tracks.
 
+use std::borrow::Cow;
+
 use crate::contract::Capability;
 
 /// A single detected signal with its source location, for the findings list.
@@ -41,7 +43,14 @@ fn detect(text: &str, lower: &str, source: &str, markers: &[&str], kind: &'stati
 
 /// Analyze one text blob (a file's content) and append signals found.
 pub fn scan_text(text: &str, source: &str, signals: &mut Vec<Signal>) {
-    let lower = text.to_lowercase();
+    let lower = if text
+        .bytes()
+        .all(|b| b.is_ascii() && !b.is_ascii_uppercase())
+    {
+        Cow::Borrowed(text)
+    } else {
+        Cow::Owned(text.to_lowercase())
+    };
     detect(text, &lower, source, NETWORK_MARKERS, "network", signals);
     detect(text, &lower, source, SUBPROCESS_MARKERS, "subprocess", signals);
     detect(text, &lower, source, SECRET_MARKERS, "secret_access", signals);
