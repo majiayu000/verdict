@@ -26,11 +26,51 @@ const SECRET_MARKERS: &[&str] = &[
     "secret_key", "password", "token=", "keychain",
 ];
 
-fn detect(text: &str, lower: &str, source: &str, markers: &[&str], kind: &'static str, out: &mut Vec<Signal>) {
+// A lowercase match is measured in folded bytes, but Unicode lowercase
+// mappings can change byte lengths. Translate back to original scalar spans
+// before taking the original text's context. Context-sensitive final sigma
+// changes the scalar value but not its UTF-8 width.
+fn original_match_range(text: &str, start: usize, end: usize) -> (usize, usize) {
+    let mut folded_offset = 0;
+    let mut original_start = 0;
+    for (offset, ch) in text.char_indices() {
+        let folded_end = folded_offset + ch.to_lowercase().map(char::len_utf8).sum::<usize>();
+        if folded_offset <= start && start < folded_end {
+            original_start = offset;
+        }
+        if end <= folded_end {
+            return (original_start, offset + ch.len_utf8());
+        }
+        folded_offset = folded_end;
+    }
+    (original_start, text.len())
+}
+
+fn detect(
+    text: &str,
+    lower: &str,
+    source: &str,
+    is_ascii: bool,
+    markers: &[&str],
+    kind: &'static str,
+    out: &mut Vec<Signal>,
+) {
     for m in markers {
         if let Some(idx) = lower.find(m) {
-            let start = idx.saturating_sub(20);
-            let end = (idx + m.len() + 30).min(text.len());
+            let (match_start, match_end) = if is_ascii {
+                (idx, idx + m.len())
+            } else {
+                original_match_range(text, idx, idx + m.len())
+            };
+            let mut start = match_start.saturating_sub(20);
+            let mut end = (match_end + 30).min(text.len());
+            // Preserve complete UTF-8 scalars at both context boundaries.
+            while !text.is_char_boundary(start) {
+                start -= 1;
+            }
+            while !text.is_char_boundary(end) {
+                end += 1;
+            }
             out.push(Signal {
                 kind,
                 where_: source.to_string(),
@@ -51,9 +91,34 @@ pub fn scan_text(text: &str, source: &str, signals: &mut Vec<Signal>) {
     } else {
         Cow::Owned(text.to_lowercase())
     };
-    detect(text, &lower, source, NETWORK_MARKERS, "network", signals);
-    detect(text, &lower, source, SUBPROCESS_MARKERS, "subprocess", signals);
-    detect(text, &lower, source, SECRET_MARKERS, "secret_access", signals);
+    let is_ascii = matches!(&lower, Cow::Borrowed(_)) || text.is_ascii();
+    detect(
+        text,
+        &lower,
+        source,
+        is_ascii,
+        NETWORK_MARKERS,
+        "network",
+        signals,
+    );
+    detect(
+        text,
+        &lower,
+        source,
+        is_ascii,
+        SUBPROCESS_MARKERS,
+        "subprocess",
+        signals,
+    );
+    detect(
+        text,
+        &lower,
+        source,
+        is_ascii,
+        SECRET_MARKERS,
+        "secret_access",
+        signals,
+    );
 }
 
 /// Fold detected signals into an actual `Capability`.
