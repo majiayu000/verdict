@@ -30,7 +30,7 @@ fn resolve_skill_md(path: &Path) -> Result<PathBuf> {
     Err(anyhow!("path does not exist: {}", path.display()))
 }
 
-/// Read the manifest and collect companion paths in directory iteration order.
+/// Read the manifest and collect companion paths in stable path order.
 /// Companion text is loaded one file at a time during the scan.
 fn collect_sources(skill_md: &Path) -> Result<(String, Vec<PathBuf>)> {
     let mut scripts = Vec::new();
@@ -56,6 +56,9 @@ fn collect_sources(skill_md: &Path) -> Result<(String, Vec<PathBuf>)> {
             }
         }
     }
+    // Directory iteration order is filesystem-dependent; keep emitted
+    // contract evidence stable without changing the manifest-first scan.
+    scripts.sort_unstable();
     Ok((content, scripts))
 }
 
