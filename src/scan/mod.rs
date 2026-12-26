@@ -69,7 +69,20 @@ fn sha256_hex(text: &str) -> String {
 fn decide(declared: &crate::contract::Capability, actual: &crate::contract::Capability, signals: &[Signal]) -> (Verdict, Vec<String>) {
     let mut findings: Vec<String> = signals
         .iter()
-        .map(|s| format!("actual.{} in {}: \"{}\"", s.kind, s.where_, s.snippet))
+        .map(|s| {
+            // The final evidence text has a known size; construct it once.
+            let mut finding = String::with_capacity(
+                "actual. in : \"\"".len() + s.kind.len() + s.where_.len() + s.snippet.len(),
+            );
+            finding.push_str("actual.");
+            finding.push_str(s.kind);
+            finding.push_str(" in ");
+            finding.push_str(&s.where_);
+            finding.push_str(": \"");
+            finding.push_str(&s.snippet);
+            finding.push('"');
+            finding
+        })
         .collect();
 
     // secret access is always notable: skills essentially never legitimately
