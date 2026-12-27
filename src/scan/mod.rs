@@ -5,6 +5,7 @@ pub mod actual;
 pub mod frontmatter;
 
 use std::fs;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context, Result};
@@ -62,6 +63,24 @@ fn collect_sources(skill_md: &Path) -> Result<(String, Vec<PathBuf>)> {
     Ok((content, scripts))
 }
 
+// Reuse storage across ordinary companion files while keeping the original
+// one-file-at-a-time memory bound for unusually large companions.
+const MAX_RETAINED_COMPANION_CAPACITY: usize = 256 * 1024;
+
+fn read_companion(path: &Path, text: &mut String) -> io::Result<()> {
+    text.clear();
+    let mut file = fs::File::open(path)?;
+    if let Some(size) = file
+        .metadata()
+        .ok()
+        .and_then(|m| usize::try_from(m.len()).ok())
+    {
+        text.try_reserve_exact(size).map_err(io::Error::other)?;
+    }
+    file.read_to_string(text)?;
+    Ok(())
+}
+
 fn sha256_hex(text: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(text.as_bytes());
@@ -114,12 +133,17 @@ pub fn scan_skill(path: &Path) -> Result<CapabilityContract> {
 
     let mut signals: Vec<Signal> = Vec::new();
     scan_text(&skill_content, "SKILL.md", &mut signals);
+    let mut text = String::new();
     for p in scripts {
-        if let Ok(text) = fs::read_to_string(&p) {
+        if read_companion(&p, &mut text).is_ok() {
             let name = p.file_name().unwrap_or_default().to_string_lossy();
             scan_text(&text, &name, &mut signals);
         }
+        if text.capacity() > MAX_RETAINED_COMPANION_CAPACITY {
+            text = String::new();
+        }
     }
+    drop(text);
     let actual = capability_from_signals(&signals);
 
     let (verdict, findings) = decide(&declared, &actual, &signals);
