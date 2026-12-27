@@ -50,14 +50,14 @@ fn detect(
     text: &str,
     lower: &str,
     source: &str,
-    is_ascii: bool,
+    offsets_unchanged: bool,
     markers: &[&str],
     kind: &'static str,
     out: &mut Vec<Signal>,
 ) {
     for m in markers {
         if let Some(idx) = lower.find(m) {
-            let (match_start, match_end) = if is_ascii {
+            let (match_start, match_end) = if offsets_unchanged {
                 (idx, idx + m.len())
             } else {
                 original_match_range(text, idx, idx + m.len())
@@ -86,17 +86,22 @@ pub fn scan_text(text: &str, source: &str, signals: &mut Vec<Signal>) {
     let lower = if text
         .bytes()
         .all(|b| b.is_ascii() && !b.is_ascii_uppercase())
+        || (!text.is_ascii()
+            && text
+                .chars()
+                .all(|ch| ch.to_lowercase().eq(std::iter::once(ch))))
     {
         Cow::Borrowed(text)
     } else {
         Cow::Owned(text.to_lowercase())
     };
-    let is_ascii = matches!(&lower, Cow::Borrowed(_)) || text.is_ascii();
+    // Borrowed Unicode has exactly the original byte offsets too.
+    let offsets_unchanged = matches!(&lower, Cow::Borrowed(_)) || text.is_ascii();
     detect(
         text,
         &lower,
         source,
-        is_ascii,
+        offsets_unchanged,
         NETWORK_MARKERS,
         "network",
         signals,
@@ -105,7 +110,7 @@ pub fn scan_text(text: &str, source: &str, signals: &mut Vec<Signal>) {
         text,
         &lower,
         source,
-        is_ascii,
+        offsets_unchanged,
         SUBPROCESS_MARKERS,
         "subprocess",
         signals,
@@ -114,7 +119,7 @@ pub fn scan_text(text: &str, source: &str, signals: &mut Vec<Signal>) {
         text,
         &lower,
         source,
-        is_ascii,
+        offsets_unchanged,
         SECRET_MARKERS,
         "secret_access",
         signals,
